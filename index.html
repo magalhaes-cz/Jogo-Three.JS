@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Robot Coin</title>
+<style>
+  html,body { margin:0; height:100%; overflow:hidden; font-family:system-ui,sans-serif }
+  .h { position:fixed; background:rgba(30,45,70,.78); color:#fff; border-radius:14px; padding:10px 16px; font-weight:600; line-height:1.4 }
+  body:not(.play) .h, body:not(.play) #b { display:none!important }
+  #b { position:fixed; background:#fff; color:#222; border-radius:16px; padding:12px 14px; max-width:230px; font-size:13px; transform:translate(-50%,-100%); box-shadow:0 4px 14px #0004; pointer-events:none }
+  #o { position:fixed; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center; gap:20px; background:rgba(0,0,0,.55); color:#fff; font-size:72px; font-weight:800 }
+  #o.win { color:#6dff8a } #o.lose { color:#ff5a5a }
+  button { font-size:24px; padding:14px 34px; border:0; border-radius:14px; cursor:pointer; font-weight:700; background:#ffd23f; color:#4a3300 }
+  button:disabled { opacity:.6; cursor:wait }
+  #k { left:50%; bottom:90px; transform:translateX(-50%); display:none }
+  #pr { left:50%; bottom:150px; transform:translateX(-50%); display:none; font-size:20px }
+  #menu { position:fixed; inset:0; z-index:5; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:26px; color:#fff; text-align:center; background:rgba(15,25,60,.3); backdrop-filter:blur(6px) }
+  #menu h1 { margin:0; font-size:96px; letter-spacing:4px; color:#ffd23f; text-shadow:0 6px 0 #b8860b,0 12px 26px #0008 }
+  #menu p { margin:0; font-size:16px; opacity:.9 }
+  body.play #menu { display:none }
+  #pz { position:fixed; inset:0; z-index:4; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.5); color:#fff; font-size:34px; font-weight:700; cursor:pointer }
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="menu">
+  <h1>Robot Coin</h1>
+  <button id="nj" disabled>Carregando...</button>
+  <p>WASD / Setas: andar · Espaço: pular · Mouse: olhar ao redor · Scroll: zoom · E: interagir</p>
+</div>
+<div class="h" style="left:20px;top:20px;font-size:22px">🪙 <span id="n">0 / 10</span></div>
+<div class="h" style="right:20px;top:20px">Missão:<br><span id="t">◆ Compre óleo</span></div>
+<div class="h" style="left:20px;bottom:20px;font-size:14px">⌨️ WASD / Setas: andar · Espaço: pular<br>🖱️ Mouse: olhar · Scroll: zoom · E: interagir<br>🪙 Passe por cima das moedas · R: reiniciar</div>
+<div id="b"><b>Seu nível de óleo está baixo!</b><br>Pegue as 10 moedas do desafio da caverna e compre óleo com o vendedor da última ilha.</div>
+<div class="h" id="pr">Pressione E para comprar óleo</div>
+<div class="h" id="k"></div>
+<div id="o"><span id="om"></span><button id="rb">Jogar de novo</button></div>
+<div id="pz">Pausado — clique para continuar</div>
+<script type="module">
+import * as T from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as skClone } from 'three/addons/utils/SkeletonUtils.js';
+
+const $ = id => document.getElementById(id);
+const V3 = (...a) => new T.Vector3(...a);
+const mesh = (g, m) => new T.Mesh(g, m);
+let seed = 7;
+const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+
+// ================= kits de modelos =================
+// letra do kit -> pasta em assets/ ('m' = pasta models/)
+const KITS = { p:'kit_platformer', a:'kit_cuble-pet', f:'kit_mini-forest', g:'kit_graveyard', c:'kit_blocky-characters', s:'kit_mini_loja' };
+const url = (k, n) => (k == 'm' ? 'models/' : 'assets/' + KITS[k] + '/') + n + '.glb';
+const BL = ['block-grass','block-grass-low','block-grass-long','block-grass-low-long','block-grass-large','block-grass-low-large','block-grass-large-tall'];
+const BO = ['block-grass-corner','block-grass-corner-low','block-grass-curve','block-grass-curve-low','block-grass-curve-half','block-grass-edge','block-grass-hexagon','block-grass-low-hexagon','block-grass-narrow','block-grass-low-narrow','block-grass-large-slope','block-grass-large-slope-narrow','block-grass-large-slope-steep','block-grass-large-slope-steep-narrow'];
+const GR = ['gravestone-bevel','gravestone-cross','gravestone-round','gravestone-wide','gravestone-broken','gravestone-decorative','gravestone-cross-large','cross','cross-wood'];
+const need = [
+  ...[...BL, ...BO, 'barrel','tree','arrow','fence-low-straight','grass','flowers','plant','rocks','mushrooms'].map(n => ['p', n]),
+  ...['fox','beaver','bunny'].map(n => ['a', 'animal-' + n]),
+  ['f', 'bridge'],
+  ...[...GR, 'iron-fence','character-zombie','pillar-large','border-pillar','rocks-tall','rocks','lantern-glass'].map(n => ['g', n]),
+  ['c', 'character-h'],
+  ...['floor','wall','wall-door-rotate','cash-register','display-cans','freezers-standing','shelf-boxes','gacha-machine','character-employee'].map(n => ['s', n]),
+  ['m', 'robo'], ['m', 'maquina'], ['m', 'moeda']
+];
+const gl = new GLTFLoader(), G = {};
+await Promise.all(need.map(([k, n]) => new Promise(r => gl.load(url(k, n), g => { G[k + n] = g; r() }, undefined, () => { console.warn('Modelo não encontrado:', url(k, n)); r() }))));
+const mk = (k, n) => {
+  const g = G[k + n];
+  if (!g) return new T.Group();
+  const o = skClone(g.scene);
+  o.userData.an = g.animations;
+  return o;
+};
+
+// ================= cena, câmera, renderer =================
+const sc = new T.Scene();
+const cam = new T.PerspectiveCamera(45, innerWidth / innerHeight, .1, 500);
+const R = new T.WebGLRenderer({ antialias:true });
+R.setSize(innerWidth, innerHeight);
+R.setPixelRatio(Math.min(devicePixelRatio, 2));
+R.shadowMap.enabled = true;
+R.shadowMap.type = T.PCFSoftShadowMap;
+R.toneMapping = T.ACESFilmicToneMapping;
+R.toneMappingExposure = 1.05;
+document.body.appendChild(R.domElement);
+
+// céu: skybox equiretangular, usado também como mapa de ambiente
+const L = new T.TextureLoader();
+L.load('assets/skybox-day.png', t => {
+  t.mapping = T.EquirectangularReflectionMapping;
+  t.colorSpace = T.SRGBColorSpace;
+  sc.background = t;
+  sc.environment = t;
+});
+
+// iluminação
+const hemi = new T.HemisphereLight(0xcfe4ff, 0x7a8f4a, .75);
+sc.add(hemi);
+const sun = new T.DirectionalLight(0xfff0d8, 2.8);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -.0005;
+Object.assign(sun.shadow.camera, { left:-38, right:38, top:38, bottom:-38, near:1, far:160 });
+sc.add(sun, sun.target);
+const fill = new T.DirectionalLight(0xaecbff, .7);
+fill.position.set(-30, 20, -35);
+sc.add(fill);
+const shadowSize = s => { Object.assign(sun.shadow.camera, { left:-s, right:s, top:s, bottom:-s }); sun.shadow.camera.updateProjectionMatrix() };
+
+// ================= texturas e materiais =================
+const tx = (n, x = 1, y = 1) => {
+  const t = L.load('textures/' + n + '.png');
+  t.wrapS = t.wrapT = T.RepeatWrapping;
+  t.repeat.set(x, y);
+  t.colorSpace = T.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+};
+const M = (n, x, y, o = {}) => new T.MeshStandardMaterial({ map:tx(n, x, y), roughness:.9, ...o });
+const mw = M('madeira');
+const flow = [];
+const wtx = (x, y) => { const t = tx('agua', x, y); flow.push(t); return t };
+const waterM = (x, y) => new T.MeshStandardMaterial({ map:wtx(x, y), transparent:true, opacity:.82, roughness:.15, emissive:0x2a6fb5, emissiveIntensity:.3 });
+const lavaMap = tx('lava', 4, 1);
+const lavaM = new T.MeshStandardMaterial({ map:lavaMap, emissiveMap:lavaMap, emissive:0xff5a00, emissiveIntensity:1.4, roughness:.6 });
+
+// ================= utilitários =================
+const bridges = [], cols = [], noPet = [], pets = [], mixers = [], sways = [], coins = [];
+const sh = o => o.traverse(m => { if (m.isMesh) m.castShadow = m.receiveShadow = true });
+const put = (o, p, x, y, z, s = 1, ry = 0) => {
+  o.position.set(x, y, z);
+  o.scale.setScalar(s);
+  o.rotation.y = ry;
+  sh(o);
+  p.add(o);
+  return o;
+};
+const fit = (o, h) => {
+  o.updateMatrixWorld(true);
+  const b = new T.Box3().setFromObject(o);
+  if (b.isEmpty()) return o;
+  const s = h / (b.max.y - b.min.y), g = new T.Group();
+  g.add(o);
+  o.scale.setScalar(s);
+  o.position.y = -b.min.y * s;
+  o.traverse(m => { m.frustumCulled = false });
+  g.userData.an = o.userData.an;
+  return g;
+};
+const play = (g, name) => {
+  const m = new T.AnimationMixer(g), c = T.AnimationClip.findByName(g.userData.an || [], name);
+  if (c) m.clipAction(c).play();
+  mixers.push(m);
+};
+const seg = (p, a, b, c, d, r, top = 99) => cols.push({ x:p.position.x + a, z:p.position.z + b, x2:p.position.x + c, z2:p.position.z + d, r, top:p.position.y + top });
+const col = (p, x, z, r, top) => seg(p, x, z, x, z, r, top);
+// colisão circular a partir da caixa envolvente do modelo
+const colObj = (o, rMax = 9, k = .85, minR = .3) => {
+  o.updateWorldMatrix(true, true);
+  const b = new T.Box3().setFromObject(o);
+  if (b.isEmpty()) return;
+  const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2;
+  const r = Math.max(minR, Math.min(rMax, Math.max(b.max.x - b.min.x, b.max.z - b.min.z) / 2 * k));
+  cols.push({ x:cx, z:cz, x2:cx, z2:cz, r, top:b.max.y });
+};
+const dseg = (c, x, z) => {
+  const dx = c.x2 - c.x, dz = c.z2 - c.z, Ln = dx * dx + dz * dz;
+  const t = Ln ? Math.max(0, Math.min(1, ((x - c.x) * dx + (z - c.z) * dz) / Ln)) : 0;
+  return [c.x + dx * t, c.z + dz * t];
+};
+const jit = (g, a) => {
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), h = Math.sin(x * 12.989 + y * 78.233 + z * 37.719) * 43758.545, d = (h - Math.floor(h) - .5) * a;
+    p.setXYZ(i, x + d, y + d * .7, z + d);
+  }
+  g.computeVertexNormals();
+  return g;
+};
+
+// ================= ilhas =================
+const PIT = [-7, 18.6, -3, 3];   // fosso de lava da ilha 2: [xMin, xMax, zMin, zMax]
+function island(x, r, pit) {
+  const g = new T.Group(), ro = M('rocha', 3, 1);
+  let top, yb;
+  if (pit) {
+    const s = new T.Shape(), h = new T.Path();
+    s.absarc(0, 0, r, 0, Math.PI * 2, false);
+    h.moveTo(pit[0], -pit[3]); h.lineTo(pit[1], -pit[3]); h.lineTo(pit[1], -pit[2]); h.lineTo(pit[0], -pit[2]); h.closePath();
+    s.holes.push(h);
+    top = mesh(new T.ExtrudeGeometry(s, { depth:.8, bevelEnabled:false, curveSegments:48 }), [M('grama', .12, .12, { color:0x8a9a7a }), ro]);
+    top.rotation.x = -Math.PI / 2;
+    top.position.y = -.8;
+    yb = -.8;
+  } else {
+    top = mesh(new T.CylinderGeometry(r, r * .95, .8, 40), [ro, M('grama', r / 2, r / 2), ro]);
+    top.position.y = -.6;
+    yb = -1;
+  }
+  const b = mesh(jit(new T.ConeGeometry(r * .95, r * 1.1, 16, 5), r * .25), M('rocha', 3, 3));
+  b.rotation.x = Math.PI;
+  b.position.y = yb - r * .55;
+  g.add(top, b);
+  g.position.set(x, 0, 0);
+  g.userData.r = r;
+  sh(g);
+  sc.add(g);
+  return g;
+}
+const A = island(-36, 11), B = island(0, 20, PIT), C = island(33.4, 8.4);
+
+// chão das ilhas 1 e 3: grade de blocos de grama de tamanhos variados
+const KS = 1.85;
+function ground(I) {
+  const r = I.userData.r, N = Math.ceil(r / 2) + 1, used = new Set();
+  const ins = (i, j) => Math.hypot(2 * i, 2 * j) < r - .7;
+  const fr = (i, j) => ins(i, j) && !used.has(i + ',' + j);
+  for (let j = -N; j <= N; j++) for (let i = -N; i <= N; i++) {
+    if (!fr(i, j)) continue;
+    let n = 'block-grass', cx = 2 * i, cz = 2 * j;
+    const q = rnd();
+    if (q < .16 && fr(i + 1, j) && fr(i, j + 1) && fr(i + 1, j + 1)) {
+      n = ['block-grass-large', 'block-grass-low-large', 'block-grass-large-tall'][Math.floor(rnd() * 3)];
+      used.add((i + 1) + ',' + j); used.add(i + ',' + (j + 1)); used.add((i + 1) + ',' + (j + 1));
+      cx++; cz++;
+    } else if (q < .34 && fr(i + 1, j)) {
+      n = rnd() < .5 ? 'block-grass-long' : 'block-grass-low-long';
+      used.add((i + 1) + ',' + j);
+      cx++;
+    } else if (q < .55) n = 'block-grass-low';
+    used.add(i + ',' + j);
+    const H = /tall/.test(n) ? 2 : /low/.test(n) ? .5 : 1;
+    put(mk('p', n), I, cx, -H * KS, cz, KS);
+  }
+}
+ground(A); ground(C);
+
+// cerca em volta da ilha; skips = ângulos com abertura
+function fenceRing(I, skips) {
+  const r = I.userData.r - 1, n = Math.floor(2 * Math.PI * r / 2);
+  for (let k = 0; k < n; k++) {
+    const a = 2 * Math.PI * k / n;
+    if (skips.some(s => Math.abs(Math.atan2(Math.sin(a - s), Math.cos(a - s))) < .42)) continue;
+    const ux = -Math.sin(a), uz = Math.cos(a);
+    put(mk('p', 'fence-low-straight'), I, (r + .8) * Math.cos(a), 0, (r + .8) * Math.sin(a), 2, -a - Math.PI / 2);
+    seg(I, r * Math.cos(a) - ux, r * Math.sin(a) - uz, r * Math.cos(a) + ux, r * Math.sin(a) + uz, .2);
+  }
+}
+
+// espalha n objetos aleatórios pela ilha, fora das áreas de avoid
+function scatter(I, list, n, avoid) {
+  const r = I.userData.r - 2.5;
+  let c = 0, g = 0;
+  while (c < n && g++ < 600) {
+    const a = rnd() * 6.283, d = Math.sqrt(rnd()) * r, x = d * Math.cos(a), z = d * Math.sin(a);
+    if (avoid.some(([ax, az, ar]) => Math.hypot(x - ax, z - az) < ar)) continue;
+    const nm = list[Math.floor(rnd() * list.length)];
+    const so = put(mk('p', nm), I, x, 0, z, 1.6 + rnd() * .8, rnd() * 6.28);
+    if (nm == 'rocks') colObj(so);
+    c++;
+  }
+}
+const tree = (I, x, z) => { put(mk('p', 'tree'), I, x, 0, z, 2.2, rnd() * 6); col(I, x, z, .6, 99) };
+const barrel = (I, x, z) => { put(mk('p', 'barrel'), I, x, 0, z, 2.2, rnd() * 6); col(I, x, z, .6, 1) };
+
+// ---------- Ilha 1: início ----------
+const ringA = [];
+BO.forEach((n, k) => {   // arco decorativo com os demais blocos de grama
+  const a = 2.2 + 1.9 * k / (BO.length - 1), x = 8 * Math.cos(a), z = 8 * Math.sin(a);
+  put(mk('p', n), A, x, 0, z, KS, -a + Math.PI / 2);
+  col(A, x, z, 1.3, 99);
+  ringA.push([x, z, 2.2]);
+});
+fenceRing(A, [0, Math.atan2(-10.6, 3)]);
+[[-1.5, -8.3], [0, 8.7], [5.5, 7.5], [8.2, -5]].forEach(([x, z]) => tree(A, x, z));
+[[-1.8, 7.2], [-2.8, 6.3], [7, 6.5]].forEach(([x, z]) => barrel(A, x, z));
+[[7.6, -2.4, 'arrow']].forEach(([x, z, n]) => put(mk('p', n), A, x, 0, z, 2.6, -.6));   // seta indicando a ponte
+noPet.push({ x:A.position.x + 7.6, z:-2.4, x2:A.position.x + 7.6, z2:-2.4, r:.4, top:99 });
+// nascente: lago, riacho e cachoeira
+const lake = mesh(new T.CylinderGeometry(2.6, 2.6, .22, 32), waterM(2, 2));
+lake.position.set(3, .02, -6.2); A.add(lake);
+const stream = mesh(new T.BoxGeometry(1.6, .22, 2.4), waterM(1, 2));
+stream.position.set(3, .02, -9.7); A.add(stream);
+const fall = mesh(new T.BoxGeometry(1.8, 17, 1.3), waterM(1, 6));
+fall.position.set(3.1, -8.4, -11.4); A.add(fall);
+noPet.push({ x:A.position.x + 3, z:-6.2, x2:A.position.x + 3, z2:-6.2, r:2.7, top:99 });      // lago
+noPet.push({ x:A.position.x + 3, z:-8.6, x2:A.position.x + 3, z2:-11.2, r:1.1, top:99 });     // riacho/cachoeira
+for (let k = 0; k < 9; k++) {
+  const a = 2 * Math.PI * k / 9;
+  colObj(put(mk('p', 'rocks'), A, 3 + 3.2 * Math.cos(a), 0, -6.2 + 3.2 * Math.sin(a), 2.2, k));
+}
+scatter(A, ['grass','grass','grass','flowers','flowers','plant','mushrooms','rocks'], 60, [[-2.5, 1.5, 2.5], [3, -6.2, 4.4], [3, -9.8, 2.5], [7.5, 0, 3.5], [10, 0, 3], ...ringA, [-1.5, -8.3, 1.5], [0, 8.7, 1.5], [5.5, 7.5, 1.5], [8.2, -5, 1.5]]);
+// animais passeando pela ilha 1
+const freeSpot = (x, z) => {   // ponto livre mais próximo de (x, z), longe de obstáculos e do lago
+  const ok = (a, b) => {
+    if (Math.hypot(a, b) > A.userData.r - 3.2) return false;
+    const wx = A.position.x + a, wz = A.position.z + b;
+    const far = c => { const q = dseg(c, wx, wz); return Math.hypot(wx - q[0], wz - q[1]) > c.r + .9 };
+    return cols.every(c => c.top <= .3 || far(c)) && noPet.every(far);
+  };
+  if (ok(x, z)) return [x, z];
+  for (let d = .5; d < 8; d += .5) for (let k = 0; k < 16; k++) { const a = k * Math.PI / 8, nx = x + d * Math.cos(a), nz = z + d * Math.sin(a); if (ok(nx, nz)) return [nx, nz] }
+  return [x, z];
+};
+[['fox', -1, -3], ['beaver', 2, 3], ['bunny', -4, 4.5]].forEach(([n, x0, z0]) => {
+  const [x, z] = freeSpot(x0, z0);
+  const o = put(fit(mk('a', 'animal-' + n), 1.1), A, x, 0, z);
+  play(o, 'walk');
+  const pc = { x:A.position.x + x, z, x2:A.position.x + x, z2:z, r:.45, top:1.1 };   // corpo físico do animal
+  cols.push(pc);
+  pets.push({ o, h:rnd() * 6.28, c:pc });
+});
+
+// ---------- pontes ----------
+// cada ponte é uma sequência de segmentos do GLB; a altura do piso vem de raycast na própria malha
+const bridgeMeshes = [], bridgeBoxes = [];
+const bridgeW0 = (() => { const b = new T.Box3().setFromObject(mk('f', 'bridge')); return b.isEmpty() ? 0 : b.max.z - b.min.z })();
+function bridge(x1, x2) {
+  const n = Math.round((x2 - x1) / 2.3), sx = (x2 - x1) / n / 1.04, bb = new T.Box3();
+  for (let k = 0; k < n; k++) {
+    const p = put(mk('f', 'bridge'), sc, x1 + (k + .5) * (x2 - x1) / n, -.05, 0, 1);
+    p.scale.set(sx, 2.2, bridgeW0 ? 2.9 / bridgeW0 : 2.2);   // largura final de 2,9
+    p.updateMatrixWorld(true);
+    bb.expandByObject(p);
+    p.traverse(m => { if (m.isMesh) { bridgeMeshes.push(m); [].concat(m.material).forEach(t => { t.polygonOffset = true; t.polygonOffsetFactor = -2; t.polygonOffsetUnits = -2 }) } });   // evita z-fighting com o chão da ilha
+  }
+  const hw = bb.isEmpty() ? 1.4 : (bb.max.z - bb.min.z) / 2, rz = Math.max(.9, hw - .1);
+  [-rz, rz].forEach(z => cols.push({ x:x1, z, x2, z2:z, r:.12, top:99 }));   // laterais da ponte
+  if (bridgeMeshes.length) bridgeBoxes.push([x1 - .2, x2 + .2, hw + .2]);
+  else bridges.push({ at:(x, z) => x >= x1 && x <= x2 && Math.abs(z) < .85 ? 0 : null });   // piso plano caso o modelo da ponte não carregue
+}
+bridge(-25.4, -19.6);
+bridge(19.6, 25.4);
+
+// ---------- Ilha 2: cemitério + caverna ----------
+let zombieTop = 0;
+[-17, -14, -11].forEach(x => [-7, -3.5, 3.5, 7].forEach(z => {
+  const zb = x == -14 && z == -3.5, n = zb ? 'gravestone-wide' : GR[Math.floor(rnd() * GR.length)];
+  const gx = x + (rnd() - .5) * .8, gz = z + (rnd() - .5) * .6, o = put(mk('g', n), B, gx, 0, gz, 2.4, (rnd() - .5) * .5);
+  col(B, gx, gz, .7, 99);
+  if (zb) {
+    zombieTop = new T.Box3().setFromObject(o).max.y;
+    const zo = put(fit(mk('g', 'character-zombie'), 2), B, gx, zombieTop, gz, 1, Math.PI / 2);
+    play(zo, 'idle');
+    sways.push(zo);
+  }
+}));
+for (let x = -17; x <= -9; x += 2) [-8.5, 8.5].forEach(z => {   // cercas do cemitério
+  put(mk('g', 'iron-fence'), B, x, 0, z + .64, 2);
+  seg(B, x - 1, z, x + 1, z, .15);
+});
+for (let x = -6.5; x <= 19.6; x += 2.6) [-1, 1].forEach(s => {   // base e paredes da caverna
+  put(mk('g', 'border-pillar'), B, x, 0, s * 3.4, 3.3);
+  put(mk('g', 'rocks-tall'), B, x + rnd(), 0, s * (5.8 + rnd() * .5), 5, rnd() * 6);
+  put(mk('g', 'rocks'), B, x, 0, s * 4.6, 4.2, rnd() * 6);
+});
+// teto do túnel: meia-elipse de rocha (semieixos 4,1 na largura e 6 na altura)
+const shell = mesh(jit(new T.CylinderGeometry(1, 1, 27.8, 64, 24, true, 0, Math.PI).rotateZ(Math.PI / 2).scale(1, 6, 4.1), .35), M('rocha', 5, 9, { side:T.DoubleSide, color:0xa09890 }));
+shell.position.set(5.7, 0, 0);
+shell.castShadow = true;
+shell.userData.shell = true;
+B.add(shell);
+{   // rochas cobrindo o teto por fora (gerador separado, com semente própria)
+  let rs = 4242; const rr = () => (rs = rs * 16807 % 2147483647) / 2147483647;
+  for (let x = -7.4; x <= 19.4; x += 2) for (let k = 0; k <= 8; k++) {
+    const th = k * Math.PI / 8 + (rr() - .5) * .2, a = 4.5, b = 6.3;
+    const o = put(mk('g', rr() < .55 ? 'rocks-tall' : 'rocks'), B, x + (rr() - .5) * 1.2, Math.max(0, b * Math.sin(th) - .5), a * Math.cos(th), 3.6 + rr() * 2.2, rr() * 6.28);
+    o.rotation.x = Math.atan2(Math.cos(th) / a, Math.sin(th) / b) * .65;   // inclina acompanhando a curva do teto
+  }
+}
+for (let x = -5; x <= 19; x += 3.6) [-2.2, 0, 2.2].forEach(z => {   // rochas decorativas em cima do teto
+  const yy = 6 * Math.sqrt(1 - (z / 4.1) ** 2) - .7;
+  put(mk('g', 'rocks-tall'), B, x, yy + rnd() * .5, z, 5, rnd() * 6);
+});
+[-1, 1].forEach(s => {
+  put(mk('g', 'pillar-large'), B, -8, 0, s * 3.6, 4.5);
+  cols.push({ x:-7, z:s * 3.6, x2:19.6, z2:s * 3.6, r:.3, top:99 });
+});
+[-1, 1].forEach(s => cols.push({ x:-7, z:s * 3.6, x2:-7, z2:s * 19.5, r:.3, top:99 }));   // paredes da montanha: a única passagem é o túnel
+for (let x = -7; x <= 18; x += 5) [-16, -12, -8, 8, 12, 16].forEach(z => { if (Math.hypot(x, z) < 19) put(mk('g', 'rocks-tall'), B, x + rnd(), 0, z, 9, rnd() * 6) });
+const lava = mesh(new T.PlaneGeometry(25.6, 6).rotateX(-Math.PI / 2), lavaM);
+lava.position.set(5.8, -.55, 0);
+B.add(lava);
+// moeda: modelo centralizado, em pé e com 0,8 de diâmetro; sem o arquivo, usa um disco simples
+const coinModel = () => {
+  if (!G.mmoeda) return null;
+  const o = mk('m', 'moeda'), inner = new T.Group();
+  inner.add(o);
+  let b = new T.Box3().setFromObject(o);
+  if (b.isEmpty()) return null;
+  const z0 = b.getSize(V3());
+  if (z0.y < z0.x && z0.y < z0.z) inner.rotation.x = Math.PI / 2;        // moeda deitada -> em pé
+  else if (z0.x < z0.y && z0.x < z0.z) inner.rotation.y = Math.PI / 2;   // face voltada para o lado -> de frente
+  inner.updateMatrixWorld(true);
+  b = new T.Box3().setFromObject(inner);
+  const c = b.getCenter(V3()), d = b.getSize(V3());
+  inner.position.set(-c.x, -c.y, -c.z);
+  const g = new T.Group(), w = new T.Group();
+  g.add(inner); g.scale.setScalar(.8 / Math.max(d.x, d.y, d.z));
+  w.add(g);
+  return w;
+};
+const coin = (x, y, z) => {
+  let c = coinModel();
+  if (!c) c = mesh(new T.CylinderGeometry(.35, .35, .08, 20).rotateX(Math.PI / 2), new T.MeshStandardMaterial({ color:0xffc21a, emissive:0xb07000, emissiveIntensity:.7, metalness:.6, roughness:.3 }));
+  c.position.set(x, y, z);
+  c.userData.y = y;
+  sh(c);
+  sc.add(c);
+  coins.push(c);
+};
+const rimG = new T.TorusGeometry(1.22, .06, 8, 40).rotateX(Math.PI / 2), rimM = new T.MeshBasicMaterial({ color:0xffa040 });   // aro brilhante nas plataformas
+for (let i = 0; i < 10; i++) {   // 10 plataformas sobre a lava, cada uma com 1 moeda
+  const x = -5.5 + 2.6 * i, z = (i % 2 ? 1 : -1) * 1.1;
+  const s = mesh(new T.CylinderGeometry(1.3, 1.15, 1.2, 16), [M('rocha', 1, 1, { color:0xa89a88 }), M('rocha', 1, 1, { color:0xd9c3a0, emissive:0x5a2608, emissiveIntensity:.8 }), M('rocha', 1, 1)]);
+  s.position.set(x, -.6, z); s.castShadow = s.receiveShadow = true; B.add(s);
+  const rim = mesh(rimG, rimM); rim.position.set(x, .03, z); B.add(rim);
+  col(B, x, z, 1.4, 0);   // área pisável, um pouco maior que o visual
+  colObj(put(mk('g', ['rocks', 'gravestone-broken', 'cross-wood', 'rocks-tall', 'gravestone-round'][i % 5]), B, x + .85, 0, z + (z > 0 ? .35 : -.35), 1.5, i), .45, .8, .25);
+  coin(x, 1, z);
+}
+const edgeM = new T.MeshBasicMaterial({ color:0xb8501c });   // faixa luminosa na borda do fosso
+[[5.8, -3.08, 25.6, .16], [5.8, 3.08, 25.6, .16], [-7.08, 0, .16, 6.32], [18.68, 0, .16, 6.32]].forEach(([x, z, w, d]) => { const e = mesh(new T.BoxGeometry(w, .02, d), edgeM); e.position.set(x, .015, z); B.add(e) });
+[-4, 2, 8, 14].forEach(x => [-1, 1].forEach(s => put(mk('g', 'lantern-glass'), B, x, 0, s * 3.05, 2.6)));   // lanternas
+[-3, 4, 11, 17].forEach(x => { const l = new T.PointLight(0xffa050, 28, 14, 2); l.position.set(x, 2.6, 0); B.add(l) });
+const lavaLight = new T.PointLight(0xff4a10, 45, 18, 2);
+lavaLight.position.set(6, .8, 0);
+B.add(lavaLight);
+
+// ---------- Ilha 3: máquina, vendedor e mini loja ----------
+fenceRing(C, [Math.PI]);
+put(mk('m', 'maquina'), C, 2.5, 0, .5, 1.4, -Math.PI / 2);
+col(C, 2.5, .5, 1, 99);
+const vend = put(fit(mk('c', 'character-h'), 2.2), C, 2.6, 0, 2.7, 1, -Math.PI / 2);
+play(vend, 'idle');
+col(C, 2.6, 2.7, .5, 99);
+const S2 = 2;
+[-1, 1, 3].forEach(x => [-5.5, -3.5].forEach(z => put(mk('s', 'floor'), C, x, .03, z, S2)));
+[-1, 1, 3].forEach(x => put(mk('s', 'wall'), C, x, 0, -6.5, S2));
+[-5.5, -3.5].forEach(z => { put(mk('s', 'wall'), C, -2, 0, z, S2, Math.PI / 2); put(mk('s', 'wall'), C, 4, 0, z, S2, Math.PI / 2) });
+put(mk('s', 'wall'), C, -1, 0, -2.5, S2);
+put(mk('s', 'wall-door-rotate'), C, 1, 0, -2.5, S2);
+put(mk('s', 'wall'), C, 3, 0, -2.5, S2);
+[[-2, -6.5, 4, -6.5], [-2, -6.5, -2, -2.5], [4, -6.5, 4, -2.5], [-2, -2.5, -.2, -2.5], [2.2, -2.5, 4, -2.5]].forEach(a => seg(C, ...a, .3));
+[['shelf-boxes', 3, -5.7, 0], ['freezers-standing', -1.2, -5.9, 0], ['display-cans', 1, -4.6, 0], ['cash-register', -1.2, -3.4, Math.PI / 2], ['gacha-machine', 3, -3.3, 0]].forEach(([n, x, z, r]) => { put(mk('s', n), C, x, 0, z, S2, r); col(C, x, z, .7, 99) });
+const emp = put(fit(mk('s', 'character-employee'), 2), C, 2.9, 0, -4.4, 1, -Math.PI / 2);
+play(emp, 'idle');
+[[5.5, 4.8], [-4.8, 6]].forEach(([x, z]) => tree(C, x, z));
+[[-5, -4.8], [-4, 4.4]].forEach(([x, z]) => barrel(C, x, z));
+scatter(C, ['grass', 'grass', 'flowers', 'plant', 'rocks', 'mushrooms'], 28, [[1, -4.5, 5], [2.5, .5, 2.5], [2.6, 2.7, 2], [-6.5, 0, 3.5], [5.5, 4.8, 1.5], [-4.8, 6, 1.5], [-5, -4.8, 1.5], [-4, 4.4, 1.5]]);
+
+// ================= robô (personagem jogável) =================
+const robo = mk('m', 'robo');
+robo.scale.setScalar(1.9);
+sh(robo);
+sc.add(robo);
+
+// ================= escuridão da caverna =================
+const envMats = new Set();
+// Máscara pela posição de mundo: dentro da elipse do túnel, sol, luz hemisférica e IBL são atenuados;
+// lanternas e lava não. A transição é suave nas duas bocas do túnel.
+const CAVE_GLSL = `
+varying vec3 vCavePos;
+float caveEnd(float x) { return smoothstep(-9.5, -5.5, x) * (1.0 - smoothstep(17.0, 21.0, x)); }
+float caveMask(vec3 p) { float q = (p.z * p.z) / 16.0 + (p.y * p.y) / 36.0; return (1.0 - smoothstep(0.7, 1.0, q)) * caveEnd(p.x); }
+float caveShellMask(vec3 p) { return gl_FrontFacing ? 0.0 : caveEnd(p.x); }
+`;
+const chB = T.ShaderChunk.lights_fragment_begin, chM = T.ShaderChunk.lights_fragment_maps;
+const rxDir = /(getDirectionalLightInfo\(\s*directionalLight[^;]*;)/, rxHemi = /irradiance \+= (getHemisphereLightIrradiance\([^;]*\));/, rxEnv = /\b(iblIrradiance|irradiance|radiance|clearcoatRadiance) \+= ([^;]*getIBL[^;]*);/g;
+const caveShader = rxDir.test(chB) && rxHemi.test(chB) && /getIBL/.test(chM) && rxEnv.test(chM);
+rxEnv.lastIndex = 0;
+const cB = chB.replace(rxDir, '$1\n directLight.color *= caveD;').replace(rxHemi, 'irradiance += $1 * caveA;');
+const cM = chM.replace(rxEnv, '$1 += ( $2 ) * caveA;');
+const caveShade = (m, shell) => {
+  m.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCavePos;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvCavePos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + CAVE_GLSL)
+      .replace('#include <lights_fragment_begin>', 'float caveM = ' + (shell ? 'caveShellMask' : 'caveMask') + '(vCavePos);\nfloat caveD = 1.0 - caveM;\nfloat caveA = 1.0 - 0.95 * caveM;\n' + cB)
+      .replace('#include <lights_fragment_maps>', cM);
+  };
+  m.customProgramCacheKey = () => shell ? 'cave-shell' : 'cave';
+  m.needsUpdate = true;
+};
+sc.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(m => { if (m && m.isMeshStandardMaterial && !envMats.has(m)) { envMats.add(m); if (caveShader) caveShade(m, !!o.userData.shell) } }) });
+
+// ================= superfícies e física =================
+const inPit = (x, z) => x > PIT[0] && x < PIT[1] && z > PIT[2] && z < PIT[3];
+const surf = [A, B, C].map(g => (x, z) => Math.hypot(x - g.position.x, z - g.position.z) < g.userData.r && !(g == B && inPit(x, z)) ? 0 : null).concat(bridges.map(b => b.at));
+const rc = new T.Raycaster(), rcO = V3(), rcD = V3(0, -1, 0);
+const bridgeH = (x, z, y) => {   // altura do piso da ponte por raycast vertical na malha
+  if (!bridgeBoxes.some(b => x > b[0] && x < b[1] && Math.abs(z) < b[2])) return null;
+  let best = null;
+  for (const [ox, oz] of [[0, 0], [.12, 0], [-.12, 0], [0, .12], [0, -.12]]) {   // 5 amostras para não cair nas frestas entre as tábuas
+    rcO.set(x + ox, y + .9, z + oz); rc.set(rcO, rcD); rc.far = 3;
+    for (const h of rc.intersectObjects(bridgeMeshes, false)) if (h.point.y <= y + .6) { if (best === null || h.point.y > best) best = h.point.y; break }
+  }
+  return best;
+};
+const sup = (x, z, y) => {
+  let h = -1e9, v;
+  for (const f of surf) { v = f(x, z); if (v !== null && v <= y + .6 && v > h) h = v }
+  if (bridgeMeshes.length) { const v = bridgeH(x, z, y); if (v !== null && v > h) h = v }
+  for (const c of cols) if (c.top <= y + .6 && c.top > h) { const q = dseg(c, x, z); if (Math.hypot(x - q[0], z - q[1]) < c.r) h = c.top }
+  return h;
+};
+
+// ================= controles, câmera e estado =================
+const ctl = new OrbitControls(cam, R.domElement);   // menu: rotação automática; jogo: só o zoom
+ctl.enableDamping = true; ctl.enablePan = false; ctl.enableRotate = false; ctl.enableZoom = false;
+ctl.autoRotate = true; ctl.autoRotateSpeed = .5; ctl.minDistance = 1; ctl.maxDistance = 220;
+ctl.target.set(-2, 0, 0);
+cam.position.set(0, 42, 105);
+shadowSize(75);
+sun.position.set(40, 80, 50);
+
+const keys = new Set(), start = V3(A.position.x - 2.5, 0, 1.5), tg = V3(), rp = V3(), bp = V3(), f = V3();
+let cv = 0, coy = 0, lastLit = -1, state = 'menu', over = false, px, py, pz, vx, vz, vy, n, gd, yaw, pitch, tStart = 0, tm;
+const K = (a, b) => (keys.has(a) || keys.has(b) ? 1 : 0);
+const toast = m => { $('k').textContent = m; $('k').style.display = 'block'; clearTimeout(tm); tm = setTimeout(() => $('k').style.display = 'none', 2500) };
+const paused = () => $('pz').style.display == 'flex';
+const near = () => Math.hypot(px - (C.position.x + 2.6), pz - 2.7) < 3.4;
+function end(m, c) {
+  over = true;
+  $('om').textContent = m; $('o').className = c; $('o').style.display = 'flex';
+  document.exitPointerLock();
+}
+function reset() {
+  px = start.x; py = 0; pz = start.z; vx = vz = vy = 0; n = 0; over = false; gd = true;
+  yaw = -Math.PI / 2; pitch = .35;
+  coins.forEach(c => c.visible = true);
+  $('n').textContent = '0 / 10'; $('t').textContent = '◆ Compre óleo'; $('o').style.display = 'none';
+  robo.position.set(px, py, pz); robo.rotation.y = Math.PI / 2;
+  tg.set(px, py + 2.4, pz);
+  ctl.target.copy(tg);
+  cam.position.set(tg.x + 10 * Math.cos(pitch) * Math.sin(yaw), tg.y + 10 * Math.sin(pitch), tg.z + 10 * Math.cos(pitch) * Math.cos(yaw));
+  tStart = clk.elapsedTime;
+}
+const lock = () => R.domElement.requestPointerLock && R.domElement.requestPointerLock();
+$('nj').onclick = () => {
+  document.body.classList.add('play');
+  state = 'play';
+  ctl.autoRotate = false; ctl.enableZoom = true; ctl.minDistance = 5.5; ctl.maxDistance = 20;
+  shadowSize(38);
+  reset(); lock();
+};
+$('rb').onclick = () => { reset(); lock() };
+$('pz').onclick = lock;
+let lockT = 0;
+document.addEventListener('pointerlockchange', () => {
+  lockT = performance.now();
+  $('pz').style.display = state == 'play' && !over && document.pointerLockElement !== R.domElement ? 'flex' : 'none';
+});
+addEventListener('mousemove', e => {   // mouse look com pointer lock
+  if (document.pointerLockElement !== R.domElement || over) return;
+  if (performance.now() - lockT < 150) return;                        // descarta o salto do primeiro evento após o lock
+  if (Math.abs(e.movementX) > 180 || Math.abs(e.movementY) > 180) return;   // descarta picos de movimento
+  const dx = Math.max(-45, Math.min(45, e.movementX)), dy = Math.max(-45, Math.min(45, e.movementY));
+  yaw -= dx * .0016;
+  pitch = Math.max(-.2, Math.min(1.25, pitch + dy * .0016));
+});
+addEventListener('keydown', e => {
+  keys.add(e.code);
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  if (state != 'play') return;
+  if (e.code == 'KeyR') { reset(); if (document.pointerLockElement !== R.domElement) lock() }
+  if (e.code == 'KeyE' && !over && near()) {
+    if (n >= 10) end('🏆 Ganhou!', 'win');
+    else toast('Traga as 10 moedas para comprar óleo! (' + n + '/10)');
+  }
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+addEventListener('resize', () => { cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); R.setSize(innerWidth, innerHeight) });
+
+$('nj').disabled = false; $('nj').textContent = 'Novo Jogo';
+
+// ================= loop principal =================
+const clk = new T.Clock();
+const camFree = V3(); let clamped = false;
+reset();
+ctl.target.set(-2, 0, 0);   // posição inicial da câmera do menu
+cam.position.set(0, 42, 105);
+(function loop() {
+  const dt = Math.min(clk.getDelta(), .05), t = clk.elapsedTime;
+  coins.forEach((c, i) => { c.rotation.y = t * 2 + i; c.position.y = c.userData.y + Math.sin(t * 2 + i) * .08 });
+  lavaMap.offset.y -= dt * .05; lavaMap.offset.x += dt * .06;
+  lavaM.emissiveIntensity = 1.4 + Math.sin(t * 2) * .25;
+  flow.forEach(w => w.offset.y += dt * .6);
+  mixers.forEach(m => m.update(dt));
+  sways.forEach(z => { z.rotation.z = Math.sin(t * 1.6) * .07; z.rotation.x = Math.sin(t * 1.1) * .05 });
+  // animais: andam em linha reta e mudam de direção diante de obstáculo, borda ou do robô
+  pets.forEach(p => {
+    const o = p.o, s = 1.3 * dt, nx = o.position.x + Math.sin(p.h) * s, nz = o.position.z + Math.cos(p.h) * s;
+    const wx = A.position.x + nx, wz = A.position.z + nz;
+    const edge = Math.hypot(nx, nz) > A.userData.r - 2.6;
+    const hit = c => { const q = dseg(c, wx, wz); return Math.hypot(wx - q[0], wz - q[1]) < c.r + .6 };
+    let bad = edge, away = false;
+    if (!bad) for (const c of cols) if (c !== p.c && c.top > .3 && hit(c)) { bad = true; break }
+    if (!bad) for (const c of noPet) if (hit(c)) { bad = true; break }
+    if (state == 'play' && !over && Math.hypot(wx - px, wz - pz) < 2) { bad = true; away = true }
+    if (bad) p.h = edge ? Math.atan2(-nx, -nz) + (rnd() - .5) : away ? Math.atan2(wx - px, wz - pz) + (rnd() - .5) * .6 : p.h + 2 + rnd() * 2;
+    else o.position.set(nx, 0, nz);
+    o.rotation.y = p.h;
+    p.c.x = p.c.x2 = A.position.x + o.position.x; p.c.z = p.c.z2 = A.position.z + o.position.z;   // corpo físico acompanha o animal
+  });
+  // sem o shader da caverna, escurece a cena inteira enquanto o robô está no túnel
+  if (!caveShader) {
+  const inCave = state == 'play' && px > -7.5 && px < 20 && Math.abs(pz) < 4;
+  cv += ((inCave ? 1 : 0) - cv) * Math.min(1, dt * 3);
+  const lit = 1 - cv * .95;
+  hemi.intensity = .75 * lit; sun.intensity = 2.8 * (1 - cv); fill.intensity = .7 * (1 - cv);
+  sc.backgroundIntensity = lit;
+  if (Math.abs(lit - lastLit) > .002) { lastLit = lit; envMats.forEach(m => m.envMapIntensity = lit) }
+  }
+  if (state == 'play' && !over && !paused()) {
+    f.copy(ctl.target).sub(cam.position); f.y = 0; f.normalize();
+    const fw = K('KeyW', 'ArrowUp') - K('KeyS', 'ArrowDown'), rt = K('KeyD', 'ArrowRight') - K('KeyA', 'ArrowLeft');
+    let mx = f.x * fw - f.z * rt, mq = f.z * fw + f.x * rt;
+    const l = Math.hypot(mx, mq) || 1, k = Math.min(1, dt * 14);
+    mx *= 5 / l; mq *= 5 / l;
+    vx += (mx - vx) * k; vz += (mq - vz) * k;
+    px += vx * dt; pz += vz * dt;
+    cols.forEach(c => {   // colisão com objetos
+      if (py < c.top - .6) {
+        const q = dseg(c, px, pz), dx = px - q[0], dz = pz - q[1], d = Math.hypot(dx, dz) || .01, m = c.r + .5;
+        if (d < m) { px = q[0] + dx / d * m; pz = q[1] + dz / d * m }
+      }
+    });
+    vy = Math.max(vy - 22 * dt, -12);
+    const py0 = py; py += vy * dt;
+    const g = sup(px, pz, Math.max(py, py0));   // usa a maior altura do frame para não atravessar plataformas em queda rápida
+    if (py <= g) { py = g; vy = 0; gd = true } else gd = false;
+    if (gd) coy = .12; else coy -= dt;          // coyote time
+    if (coy > 0 && keys.has('Space')) { vy = 8.5; gd = false; coy = 0 }
+    if (inPit(px, pz) && py < -.3) end('💀 Perdeu!', 'lose');   // lava
+    if (py < -14) end('💀 Perdeu!', 'lose');                      // vazio
+    rp.set(px, py + 1.4, pz);
+    coins.forEach(c => {
+      if (c.visible && c.position.distanceTo(rp) < 1.5) {
+        c.visible = false; $('n').textContent = ++n + ' / 10';
+        if (n == 10) $('t').textContent = '◆ Fale com o vendedor (E)';
+      }
+    });
+    const sp = Math.hypot(vx, vz);
+    if (sp > .5) {
+      const a = Math.atan2(vx, vz), d = ((a - robo.rotation.y + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+      robo.rotation.y += d * Math.min(1, dt * 12);
+    }
+    robo.position.set(px, py + (gd && sp > .5 ? Math.abs(Math.sin(t * 12)) * .07 : 0), pz);
+    $('pr').style.display = near() ? 'block' : 'none';
+  } else $('pr').style.display = 'none';
+  if (state == 'play') {
+    // câmera 3ª pessoa: yaw/pitch controlados pelo mouse, zoom pelo OrbitControls
+    tg.set(px, py + 2.4, pz);
+    if (clamped) { cam.position.copy(camFree); clamped = false }   // restaura a posição anterior ao ajuste do túnel
+    const dist = Math.min(Math.max(cam.position.distanceTo(ctl.target), 5.5), 20);
+    ctl.target.copy(tg);
+    cam.position.set(tg.x + dist * Math.cos(pitch) * Math.sin(yaw), tg.y + dist * Math.sin(pitch), tg.z + dist * Math.cos(pitch) * Math.cos(yaw));
+    sun.target.position.copy(tg);
+    sun.position.set(tg.x + 25, tg.y + 45, tg.z + 20);
+    if (t - tStart < 9 && !over) {
+      robo.getWorldPosition(bp); bp.y += 3.8; bp.project(cam);
+      $('b').style.display = bp.z < 1 ? 'block' : 'none';
+      $('b').style.left = (bp.x * .5 + .5) * innerWidth + 'px';
+      $('b').style.top = (-bp.y * .5 + .5) * innerHeight + 'px';
+    } else $('b').style.display = 'none';
+  }
+  ctl.update();
+  camFree.copy(cam.position);
+  if (state == 'play' && px > -8.2 && px < 19.6 && Math.abs(pz) < 3.6 && py > -3) {   // no túnel, aproxima a câmera para não atravessar o teto
+    const dx = cam.position.x - tg.x, dy = cam.position.y - tg.y, dz = cam.position.z - tg.z;
+    const blocked = t => { const x = tg.x + dx * t, y = tg.y + dy * t, z = tg.z + dz * t; return x > -8.2 && x < 19.6 && (z * z / 10.9 + y * y / 29.2 > 1) };
+    if (blocked(1)) {
+      let t = 1;
+      while (t > .3 && blocked(t)) t -= .04;
+      cam.position.set(tg.x + dx * t, tg.y + dy * t, tg.z + dz * t);
+      clamped = true;
+    }
+  }
+  R.render(sc, cam);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
