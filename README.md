@@ -4,17 +4,6 @@ Jogo 3D de plataforma em terceira pessoa feito com [Three.js](https://threejs.or
 
 > *"Seu nível de óleo está baixo! Pegue as 10 moedas do desafio da caverna e compre óleo com o vendedor da última ilha."*
 
----
-
-## 👥 Integrantes
-
-| Nome |
-| Caique Poubel Basile|
-| Bernardo Ramos de Oliveira Vargas |
-| Miguel Magalhães Cruz |
-| Miguel Pereira Arantes |
-
-*Trabalho da disciplina Computação Gráfica, Realidade Virtual e Metaverso.*
 
 ---
 
